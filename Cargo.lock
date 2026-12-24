@@ -2266,7 +2266,7 @@ dependencies = [
 
 [[package]]
 name = "mdm-core"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -2291,7 +2291,7 @@ dependencies = [
 
 [[package]]
 name = "mdm-host"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "mdm-core",
  "serde_json",
@@ -2321,7 +2321,7 @@ checksum = "d5848f5a9e8117cf94f2f90faac24a87ff81600ff8628c1e3deaab572e76bfa1"
 
 [[package]]
 name = "minimal-download-manager"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "aes-gcm",
  "arboard",

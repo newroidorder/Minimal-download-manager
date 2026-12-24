@@ -11,6 +11,7 @@ use crate::http::Headers;
 use crate::manager::{AddOpts, AddResult, Manager};
 use crate::protocol::{nonce, proof, verify, write_line, LineReader};
 use crate::rules::capture_decision;
+use crate::video::Source;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::Read;
@@ -24,6 +25,10 @@ const MAX_BODY: usize = 64 * 1024;
 
 fn ct_eq(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+fn is_web(u: &str) -> bool {
+    url::Url::parse(u).is_ok_and(|u| matches!(u.scheme(), "http" | "https"))
 }
 
 fn browser_ok(b: &str) -> bool {
@@ -115,10 +120,7 @@ impl Bridge {
         if let Some(br) = str_of("browser").filter(|b| browser_ok(b)) {
             (self.hooks.on_seen)(br);
         }
-        let mut headers = Self::clean_headers(b.get("headers"));
-        if !s.general.send_cookies {
-            headers.retain(|(k, _)| !k.eq_ignore_ascii_case("cookie"));
-        }
+        let headers = self.headers_of(b);
         let req = AddOpts {
             url: url.to_string(),
             filename: str_of("filename").filter(|f| !f.is_empty()).map(String::from),
@@ -130,6 +132,43 @@ impl Bridge {
         };
         let result = self.manager.add(req.clone()).map_err(|e| Failure(400, e))?;
         let id = result.item.as_ref().or(result.duplicate.as_ref()).map(|i| i.id.clone());
+        (self.hooks.on_capture)(result, req);
+        Ok(json!({ "accepted": true, "id": id }))
+    }
+
+    /// Headers the extension sent, without cookies when Options says so.
+    fn headers_of(&self, b: &Value) -> Headers {
+        let mut headers = Self::clean_headers(b.get("headers"));
+        if !self.manager.settings().get().general.send_cookies {
+            headers.retain(|(k, _)| !k.eq_ignore_ascii_case("cookie"));
+        }
+        headers
+    }
+
+    fn video_sources(&self, body: &Value) -> Vec<Source> {
+        let all = body["sources"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+        all.iter()
+            .take(10)
+            .filter_map(|v| Some(Source { headers: self.headers_of(v), ..serde_json::from_value(v.clone()).ok()? }))
+            .filter(|s| is_web(&s.url))
+            .collect()
+    }
+
+    /// A quality was chosen on the page: { url, height, title, headers, referrer }.
+    fn video(&self, b: &Value) -> Result<Value, Failure> {
+        let text = |k: &str| b[k].as_str().unwrap_or("");
+        let req = AddOpts {
+            url: text("url").to_string(),
+            filename: Some(format!("{}.mp4", if text("title").trim().is_empty() { "video" } else { text("title").trim() })),
+            headers: self.headers_of(b),
+            referrer: Some(text("referrer").to_string()),
+            kind: Some("detected".into()),
+            duplicate: Some("number".into()), // the same page again may be another quality
+            video: Some(b["height"].as_u64().unwrap_or(0) as u32),
+            ..Default::default()
+        };
+        let result = self.manager.add(req.clone()).map_err(|e| Failure(400, e))?;
+        let id = result.item.as_ref().map(|i| i.id.clone());
         (self.hooks.on_capture)(result, req);
         Ok(json!({ "accepted": true, "id": id }))
     }
@@ -213,7 +252,19 @@ impl Bridge {
                     _ => continue,
                 };
                 let browser = self.conns.lock().unwrap().get(&id).map(|c| c.browser.clone()).unwrap_or_default();
+                if msg.get("type").and_then(Value::as_str) == Some("video-info") {
+                    // Takes seconds: answered later, so other requests don't wait for it.
+                    let (b, tx, body) = (self.clone(), tx.clone(), msg.get("body").cloned().unwrap_or_default());
+                    tokio::spawn(async move {
+                        let _ = tx.send(match b.manager.video_info(&b.video_sources(&body)).await {
+                            Ok(r) => json!({ "id": rid, "result": r }),
+                            Err(e) => json!({ "id": rid, "error": e }),
+                        });
+                    });
+                    continue;
+                }
                 let result = match msg.get("type").and_then(Value::as_str) {
+                    Some("video") => self.video(&msg["body"]),
                     Some("ping") => Ok(self.ping(Some(&browser))),
                     Some("config") => Ok(self.config()),
                     Some("capture") => {

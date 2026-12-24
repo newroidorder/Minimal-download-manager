@@ -13,6 +13,7 @@ use tokio::sync::mpsc;
 
 const RETRY: Duration = Duration::from_secs(2);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+const VIDEO_TIMEOUT: Duration = Duration::from_secs(120); // yt-dlp may update itself first
 
 #[derive(Default)]
 struct State {
@@ -149,8 +150,9 @@ async fn from_browser(st: Shared, msg: Value) {
     let key = id.to_string();
     let st2 = st.clone();
     let (id2, key2) = (id.clone(), key.clone());
+    let wait = if msg["type"] == "video-info" { VIDEO_TIMEOUT } else { REQUEST_TIMEOUT };
     let timer = tokio::spawn(async move {
-        tokio::time::sleep(REQUEST_TIMEOUT).await;
+        tokio::time::sleep(wait).await;
         if st2.lock().unwrap().pending.remove(&key2).is_some() {
             to_browser(&json!({ "id": id2, "error": "timeout" }));
         }

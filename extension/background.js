@@ -6,8 +6,11 @@
 // 3. Right-click "Download with Minimal Download Manager".
 // 4. Media and files seen in page traffic (webRequest, observe only), listed
 //    in the popup and never downloaded automatically.
+// 5. The "Download video" panel over a playing video (video.js).
+// On sites turned off in the popup, only the right-click menu (3) still works.
 
-import { server, ping, refreshConfig, capture, detectedKey, keepConnected, onConfig } from './lib.js';
+import './sites.js';
+import { server, ping, refreshConfig, capture, videoInfo, videoDownload, detectedKey, keepConnected, onConfig } from './lib.js';
 
 // ---------- startup ----------
 
@@ -69,6 +72,18 @@ chrome.downloads.onCreated.addListener((created) => {
   }, BACKSTOP_MS);
 });
 
+// Did this download start on a site turned off in the popup? Downloads don't say
+// which tab they came from, and many sites send no referrer, so the page in
+// front counts too (or, for a blank tab opened by a link, the page behind it).
+async function startedOnOffSite(item) {
+  const { offSites } = await chrome.storage.local.get('offSites');
+  if (!offSites?.length) return false;
+  const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => []);
+  const blank = tab && (!tab.url || tab.url === 'about:blank');
+  const opener = blank && tab.openerTabId ? await chrome.tabs.get(tab.openerTabId).catch(() => null) : null;
+  return [item.referrer, tab?.url, opener?.url].some((u) => isOff(offSites, u));
+}
+
 async function takeOver(item) {
   if (handled.has(item.id)) return; // the backstop and the normal path both fired
   handled.add(item.id);
@@ -76,6 +91,7 @@ async function takeOver(item) {
   if (item.state !== 'in_progress') return;
   const url = item.finalUrl || item.url;
   if (!/^https?:/i.test(url)) return; // blob:, data:, filesystem: only exist inside the browser
+  if (await startedOnOffSite(item)) return;
 
   // Hand off first; cancel only after Minimal Download Manager accepted it. If it
   // is closed (or doesn't want the file), the browser downloads it as usual.
@@ -112,10 +128,27 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     sendOrFallback({ url: msg.url, filename: msg.filename, referrer: msg.referrer, kind: 'click' }).then(reply);
     return true; // async reply
   }
+  if (msg?.type === 'video-info' && sender.tab) {
+    findVideo(msg, sender).then(reply, (e) => reply({ error: e.message }));
+    return true;
+  }
+  if (msg?.type === 'video-download' && sender.tab && /^https?:/i.test(msg.found?.url)) {
+    const { found, height } = msg;
+    const send = found.direct
+      ? capture({ url: found.url, filename: `${found.title.replace(/[<>:"/\\|?*]/g, '_')}.mp4`, referrer: found.referrer, kind: 'detected' })
+      : videoDownload({ ...found, height });
+    send.then(() => reply({ ok: true }), (e) => reply({ error: e.message }));
+    return true;
+  }
   // From the popup only, not from content scripts running inside web pages.
   if (sender.tab || sender.url !== chrome.runtime.getURL('popup.html')) return;
   if (msg?.type === 'popup-status') {
     ping().then(reply);
+    return true;
+  }
+  if (msg?.type === 'popup-video' && /^https?:/i.test(msg.url)) {
+    videoDownload({ url: msg.url, title: msg.title, height: 0, referrer: msg.referrer, cookies: true })
+      .then(() => reply({ accepted: true }), e => reply({ error: e.message }));
     return true;
   }
   if (msg?.type === 'popup-download' && typeof msg.url === 'string' && /^https?:/i.test(msg.url)) {
@@ -124,6 +157,27 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     return true;
   }
 });
+
+// Where the video in a frame may come from: the address of its page, then the
+// streams and files the page loaded since the video began (msg.since).
+async function findVideo(msg, { url, frameId, tab }) {
+  const frame = frameId === 0 ? tab.url : url; // tab.url follows sites that change it without loading a page
+  const seen = (await loadTab(tab.id)).filter((d) => d.seenAt >= msg.since);
+  const streams = seen.filter((d) => d.kind === 'stream').sort((a, b) => a.seenAt - b.seenAt).slice(0, 3).map((d) => d.url);
+  if (!streams.length && msg.media) streams.push(msg.media);
+  const pages = [...new Set([frame, tab.url])].filter((u) => /^https?:/.test(u));
+  const found = await videoInfo([
+    ...pages.map((url) => ({ url, kind: 'page', referrer: url === frame ? tab.url : '' })),
+    ...streams.map((url) => ({ url, kind: 'stream', referrer: frame }))
+  ]);
+  return {
+    ...found,
+    title: (found.known && found.title) || tab.title || 'video',
+    referrer: found.url === tab.url ? '' : found.url === frame ? tab.url : frame,
+    // A plain MP4 goes through the program's own engine, with all its connections.
+    direct: found.url === msg.media && seen.some((d) => d.url === msg.media && d.type === 'video/mp4')
+  };
+}
 
 chrome.contextMenus.onClicked.addListener((info) => {
   const url = info.menuItemId === 'mdm-link' ? info.linkUrl : info.srcUrl;
@@ -138,9 +192,10 @@ const FILE_TYPES = new Set([
   'application/x-msdownload', 'application/x-msi', 'application/x-apple-diskimage', 'application/vnd.android.package-archive',
   'application/x-iso9660-image', 'application/x-bittorrent', 'application/vnd.debian.binary-package', 'application/x-rpm'
 ]);
-// HLS/DASH manifests are listed so you can see them. Downloading them needs a
-// segment reassembler (out of scope for v1).
+// HLS/DASH lists: the program joins their pieces into one MP4. Many servers
+// send them with a wrong type, so the address counts too.
 const STREAM_TYPES = new Set(['application/vnd.apple.mpegurl', 'application/x-mpegurl', 'audio/mpegurl', 'application/dash+xml']);
+const STREAM_URL = /^[^?#]*\.(m3u8|mpd)([?#]|$)/i;
 const MIN_MEDIA_BYTES = 512 * 1024; // ignore tiny clips, previews and stream segments
 const MAX_PER_TAB = 50;
 
@@ -189,14 +244,15 @@ chrome.webRequest.onHeadersReceived.addListener((d) => {
 
   let kind = null;
   if (/^\s*attachment/i.test(disposition)) kind = 'file';
-  else if (STREAM_TYPES.has(type)) kind = 'stream';
+  else if (STREAM_TYPES.has(type) || STREAM_URL.test(d.url)) kind = 'stream';
   else if (/^(video|audio)\//.test(type) && type !== 'video/mp2t') kind = total && total < MIN_MEDIA_BYTES ? null : 'media';
   else if (FILE_TYPES.has(type) && (d.type === 'main_frame' || d.type === 'sub_frame' || total >= MIN_MEDIA_BYTES)) kind = 'file';
   if (!kind) return;
 
-  server().then((base) => {
-    if (d.url.startsWith(base)) return;
+  Promise.all([server(), chrome.storage.local.get('offSites'), chrome.tabs.get(d.tabId).catch(() => null)]).then(([base, { offSites }, tab]) => {
+    if (d.url.startsWith(base) || isOff(offSites, tab?.url)) return;
     record(d.tabId, { url: d.url, kind, type, size: total || 0, filename: filenameFrom(disposition, d.url), referrer: d.initiator || '', seenAt: Date.now() });
+    if (kind !== 'file') chrome.tabs.sendMessage(d.tabId, { type: 'media-seen' }).catch(() => {});
   });
 }, { urls: ['http://*/*', 'https://*/*'], types: ['main_frame', 'sub_frame', 'media', 'xmlhttprequest', 'object', 'other'] }, ['responseHeaders']);
 

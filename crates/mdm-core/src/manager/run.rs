@@ -71,9 +71,11 @@ impl Manager {
                 dir: item.dir.as_ref().map(PathBuf::from),
                 dest: item.dest.as_ref().map(PathBuf::from),
             };
-            let job = Job { headers: m.headers_for(&item), ..job };
             let opts = m.options_for(&item);
-            let r = download(job, opts, &control).await;
+            let r = match item.video {
+                Some(height) => m.download_video(height, &item, job, opts, &control).await,
+                None => download(Job { headers: m.headers_for(&item), ..job }, opts, &control).await,
+            };
             let settings = m.0.settings.get();
             match r {
                 Ok(Outcome::Done { dest, size, last_modified }) => m.finish(&id, &dest, size, last_modified, &settings).await,
@@ -105,6 +107,31 @@ impl Manager {
             m.0.idle.notify_waiters();
             m.pump();
         });
+    }
+
+    /// yt-dlp and its settings live next to the saved list.
+    async fn video_tool(&self) -> Result<PathBuf, String> {
+        let home = self.0.state_file.as_ref().and_then(|f| f.parent()).ok_or("no-tool")?;
+        crate::video::tool(home).await
+    }
+
+    /// The qualities of a video playing in the browser (see video::info).
+    pub async fn video_info(&self, sources: &[crate::video::Source]) -> Result<serde_json::Value, String> {
+        crate::video::info(&self.video_tool().await?, &self.0.settings.get().proxy, sources).await
+    }
+
+    async fn download_video(&self, height: u32, item: &Item, mut job: Job, opts: Options, control: &Control) -> Result<Outcome, DlError> {
+        // Only what the page needed: yt-dlp picks its own browser headers for the sites it knows.
+        job.headers = self.lock().secrets.get(&item.id).cloned().unwrap_or_default();
+        if !item.referrer.is_empty() {
+            job.headers.push(("Referer".into(), item.referrer.clone()));
+        }
+        let s = self.0.settings.get();
+        let limit = s.speed_limit.enabled.then_some(s.speed_limit.kbps * 1024);
+        match self.video_tool().await {
+            Ok(exe) => crate::video::download(&exe, &s.proxy, height, limit, job, opts, control).await,
+            Err(message) => Err(DlError { message, status: Some(0), dest: job.dest }),
+        }
     }
 
     fn options_for(&self, item: &Item) -> Options {

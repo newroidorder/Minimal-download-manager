@@ -16,6 +16,14 @@ your downloads to the program and has nothing to set up.
 |---|---|---|
 | ![](docs/screenshots/options-general.png) | ![](docs/screenshots/scheduler.png) | ![](docs/screenshots/main-portuguese.png) ![](docs/screenshots/main-dark.png) |
 
+## New in 3.1
+
+- **Download the video that is playing**, as MP4, in the quality you pick. See [Videos](#videos).
+- **Turn the extension off on one site** from its popup, for sites that don't work well with it.
+
+**Updating from 3.0:** run the new installer over the old version, then click reload (↻) on the extension in
+your browser's extensions page and refresh open tabs.
+
 ## New in 3.0: rebuilt in Rust
 
 Version 3.0 is a full rewrite of the program in **Rust** with **Tauri**. It looks and works the same
@@ -40,9 +48,9 @@ as 2.x, but under the hood everything that downloads, saves and talks to the bro
 
 ## Install
 
-1. Download **Minimal-Download-Manager-Setup-3.0.0.exe** from the [Releases page](../../releases).
+1. Download **Minimal-Download-Manager-Setup-3.1.0.exe** from the [Releases page](../../releases).
    Optionally check it: the release page lists its SHA-256, which PowerShell's
-   `Get-FileHash .\Minimal-Download-Manager-Setup-3.0.0.exe` must match.
+   `Get-FileHash .\Minimal-Download-Manager-Setup-3.1.0.exe` must match.
 2. Run it. The installer isn't code-signed yet (see [Releases](#releases)), so Windows SmartScreen
    may show "Windows protected your PC": click **More info → Run anyway**.
 3. Minimal Download Manager starts and from then on starts with Windows, sitting in the notification area
@@ -87,8 +95,27 @@ browser's extensions page, or restart the browser.
   Manager**, and videos/files spotted on the page (listed in the extension's popup).
 - The site's cookies (including HttpOnly) go along so logged-in downloads work; you can switch that
   off in Options → General. Hold **Alt** while clicking to let the browser download instead.
+- **Turn it off on one site**: open the extension's popup there and click **Turn off on this site**.
+  Its downloads then stay in the browser; right-click still works. The same button turns it back on.
+- **Download the video that is playing**: a small **Download video** panel appears over it with the
+  qualities the site has (up to 4K); pick one and it is saved as **MP4**. See [Videos](#videos).
 - Clipboard monitoring: copy a download link and the New download window opens.
 - `minimaldm://add?url=…` links open the New download window.
+
+### Videos
+
+The panel works on sites that serve a plain file and on those that stream in pieces (HLS/DASH), such as
+YouTube. The program uses [yt-dlp](https://github.com/yt-dlp/yt-dlp) to find the qualities and ffmpeg to
+make the MP4. Install both once, in Windows Terminal, then reopen the program:
+
+```
+winget install yt-dlp.yt-dlp
+```
+
+The program keeps its own copy of yt-dlp up to date, because sites change all the time. Videos pause, resume and queue
+like any other download. The ✕ hides the panel on that page; to get rid of it on a site, turn the
+extension off there. Protected (DRM) videos, like Netflix, and live streams can't be downloaded. Only
+download what you have the right to keep.
 
 **Organising**
 - Categories (Compressed, Documents, Music, Programs, Video, General, plus your own), each with its
@@ -132,7 +159,6 @@ Transfer rate, Last try, Description), right-click menu, search, status bar with
 
 ## Not included
 
-- **Video download buttons and HLS/DASH streams.** The next big step.
 - DRM-protected video (no download manager can legally do this).
 - FTP and MMS, and a download button inside web pages.
 - Firefox: the extension targets Chrome, Edge, Opera, Brave and Vivaldi.
@@ -141,7 +167,8 @@ Transfer rate, Last try, Description), right-click menu, search, status bar with
 
 ```
 crates/mdm-core/  download engine: downloader, manager (queues, limits, retries, quota), settings,
-                  scheduler, proxy, rules, site explorer, batch, browser bridge, pipe protocol
+                  scheduler, proxy, rules, site explorer, batch, videos (yt-dlp), browser bridge,
+                  pipe protocol
 crates/mdm-host/  native messaging host the browser starts (mdm-host.exe)
 app/              program shell (Tauri 2): windows, tray, start with Windows, IPC, notifications,
                   sounds, DPAPI passwords, WinHTTP proxy

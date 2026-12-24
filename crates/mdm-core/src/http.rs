@@ -75,6 +75,17 @@ pub fn parse_rule(rule: &str) -> Option<Url> {
     None
 }
 
+/// The manual proxy with its login, as an address.
+pub fn proxy_url(p: &Proxy) -> Option<Url> {
+    let scheme = if p.kind == "socks5" { "socks5h" } else { "http" };
+    let mut u = Url::parse(&format!("{scheme}://{}:{}", p.host, p.port)).ok()?;
+    if !p.user.is_empty() {
+        u.set_username(&p.user).ok()?;
+        u.set_password(Some(&p.pass)).ok()?;
+    }
+    Some(u)
+}
+
 /// HTTP/1.1 only: every segment gets its own TCP connection (HTTP/2 would
 /// squeeze them all into one). Redirects are followed by hand in `open`.
 pub fn build_client(p: &Proxy, resolver: Option<ProxyResolver>) -> Client {
@@ -87,18 +98,8 @@ pub fn build_client(p: &Proxy, resolver: Option<ProxyResolver>) -> Client {
         .pool_max_idle_per_host(32);
     match p.mode.as_str() {
         "manual" if !p.host.is_empty() => {
-            let scheme = if p.kind == "socks5" { "socks5h" } else { "http" };
-            if let Ok(mut u) = Url::parse(&format!("{scheme}://{}:{}", p.host, p.port)) {
-                if !p.user.is_empty() && scheme == "socks5h" {
-                    let _ = u.set_username(&p.user);
-                    let _ = u.set_password(Some(&p.pass));
-                }
-                if let Ok(mut proxy) = reqwest::Proxy::all(u.as_str()) {
-                    if !p.user.is_empty() && scheme == "http" {
-                        proxy = proxy.basic_auth(&p.user, &p.pass);
-                    }
-                    b = b.proxy(proxy);
-                }
+            if let Some(proxy) = proxy_url(p).and_then(|u| reqwest::Proxy::all(u.as_str()).ok()) {
+                b = b.proxy(proxy);
             }
         }
         "system" | "pac" if resolver.is_some() => {

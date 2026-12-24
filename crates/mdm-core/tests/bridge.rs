@@ -86,6 +86,15 @@ async fn pipe_handshake() {
     assert!(headers.iter().any(|(k, v)| k == "Cookie" && v == "a=1"));
     assert!(!headers.iter().any(|(k, _)| k == "X-Other"), "only cookie, referer, user-agent and language are forwarded");
 
+    // a quality chosen in the video panel becomes an MP4 download; page and stream addresses must be web ones
+    write_line(&mut w, &json!({ "id": 8, "type": "video", "body": { "url": "https://video.test/watch?v=1", "height": 720, "title": "A/B: clip" } })).await.unwrap();
+    assert_eq!(lines.next().await.unwrap()["result"]["accepted"], true);
+    let item = m.list().into_iter().find(|i| i.url.contains("watch")).unwrap();
+    assert_eq!((item.video, item.category.as_str()), (Some(720), "video"));
+    assert!(item.filename.ends_with(".mp4"));
+    write_line(&mut w, &json!({ "id": 9, "type": "video", "body": { "url": "file:///C:/x", "height": 0 } })).await.unwrap();
+    assert!(lines.next().await.unwrap()["error"].as_str().unwrap().contains("http"));
+
     // a wrong proof closes the connection without an answer
     let (ours, theirs) = tokio::io::duplex(64 * 1024);
     tokio::spawn(b.clone().serve_conn(theirs));

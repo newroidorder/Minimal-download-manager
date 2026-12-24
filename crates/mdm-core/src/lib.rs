@@ -13,6 +13,7 @@ pub mod protocol;
 pub mod rules;
 pub mod scheduler;
 pub mod settings;
+pub mod video;
 
 pub fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()

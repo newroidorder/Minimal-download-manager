@@ -5,14 +5,17 @@
 // (Options > File types) and hands them over before the browser requests the
 // URL. Holding the bypass key (Alt by default) lets the browser download it.
 // If Minimal Download Manager can't take it, the browser downloads it the normal way.
+// On sites turned off in the popup (sites.js) it does nothing.
 
 (() => {
   const FALLBACK = 'zip rar 7z gz tar iso exe msi apk dmg mp4 mkv avi mov mp3 flac wav pdf'.split(' ');
   let exts = new Set(FALLBACK);
   let bypassKey = 'alt';
+  let off = false;
 
-  const refresh = () => chrome.storage.local.get('config')
-    .then(({ config }) => {
+  const refresh = () => chrome.storage.local.get(['config', 'offSites'])
+    .then(({ config, offSites }) => {
+      off = pageIsOff(offSites);
       if (Array.isArray(config?.captureExts)) exts = new Set(config.captureExts);
       bypassKey = config?.bypassKey || 'alt';
     })
@@ -25,7 +28,7 @@
   // Bubble phase on window: runs after the page's own handlers, so links the
   // page already handles (e.defaultPrevented) are left alone.
   window.addEventListener('click', (e) => {
-    if (e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey) return;
+    if (off || e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey) return;
     if ((bypassKey === 'alt' && e.altKey) || (bypassKey === 'shift' && e.shiftKey)) return;
     if (e.altKey || e.shiftKey) return; // other modifier clicks keep their browser meaning
     const a = e.target instanceof Element && e.target.closest('a[href]');

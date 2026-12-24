@@ -9,6 +9,7 @@
 const HOST = 'com.minimaldm.bridge';
 const DEFAULT_SERVER = 'http://127.0.0.1:7878';
 const TIMEOUT_MS = 15_000;
+const VIDEO_TIMEOUT_MS = 125_000; // the program may update yt-dlp first
 
 // Tests can point the HTTP fallback elsewhere; normal installs never set this.
 export async function server() {
@@ -92,7 +93,7 @@ function hostReady(p) {
 function nativeRequest(p, type, body) {
   return new Promise((resolve, reject) => {
     const id = ++seq;
-    const timer = setTimeout(() => { pending.delete(id); reject(new Error('timeout')); }, TIMEOUT_MS);
+    const timer = setTimeout(() => { pending.delete(id); reject(new Error('timeout')); }, type === 'video-info' ? VIDEO_TIMEOUT_MS : TIMEOUT_MS);
     pending.set(id, { resolve, reject, timer });
     p.postMessage({ id, type, body });
   });
@@ -101,6 +102,7 @@ function nativeRequest(p, type, body) {
 // ---------- HTTP fallback ----------
 
 async function httpRequest(type, body) {
+  if (type.startsWith('video')) throw new Error('not-running'); // native connection only
   const paths = { ping: `/api/ping?browser=${browserName()}`, config: '/api/config', capture: '/api/capture' };
   const opts = type === 'capture' ? { method: 'POST', body: JSON.stringify({ ...body, browser: browserName() }) } : {};
   const r = await fetch((await server()) + paths[type], { ...opts, headers: { 'Content-Type': 'application/json' } });
@@ -162,6 +164,12 @@ async function cookieHeader(url, referrer) {
  * isn't running.
  */
 export async function capture({ url, filename, mime, referrer, kind }) {
+  const headers = await headersFor(url, referrer);
+  const r = await request('capture', { url, filename: filename || undefined, mime: mime || undefined, referrer, kind, headers });
+  return r.accepted === true;
+}
+
+async function headersFor(url, referrer) {
   const headers = { 'User-Agent': navigator.userAgent };
   // Cookies only go along when the program asks for them (Options > General).
   const { config } = await chrome.storage.local.get('config');
@@ -170,8 +178,21 @@ export async function capture({ url, filename, mime, referrer, kind }) {
     if (cookie) headers.Cookie = cookie;
   }
   if (referrer && /^https?:/.test(referrer)) headers.Referer = referrer;
-  const r = await request('capture', { url, filename: filename || undefined, mime: mime || undefined, referrer, kind, headers });
-  return r.accepted === true;
+  return headers;
+}
+
+/**
+ * The qualities of a video playing on a page. sources: [{ url, kind: 'page' |
+ * 'stream', referrer }], in order of preference. Resolves to { url, title,
+ * known, cookies, options: [{ height, size }] }.
+ */
+export async function videoInfo(sources) {
+  return request('video-info', { sources: await Promise.all(sources.map(async (s) => ({ ...s, headers: await headersFor(s.url, s.referrer) }))) });
+}
+
+// cookies: false when the page worked without them.
+export async function videoDownload({ url, title, height, referrer, cookies }) {
+  return request('video', { url, title, height, referrer: cookies ? referrer : '', headers: cookies ? await headersFor(url, '') : {} });
 }
 
 export function fmtBytes(n) {

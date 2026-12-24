@@ -70,6 +70,9 @@ pub struct Item {
     pub overwrite: bool,
     pub resumable: bool,
     pub segments: Vec<[u64; 3]>,
+    /// A video from a page (video.rs): the quality to save, 0 for the best.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub video: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scan: Option<String>,
     #[serde(skip)]
@@ -105,6 +108,7 @@ pub struct AddOpts {
     pub queue_id: Option<String>,
     pub start: Option<bool>,
     pub duplicate: Option<String>,
+    pub video: Option<u32>,
 }
 
 #[derive(Debug, Default)]
@@ -331,6 +335,7 @@ impl Manager {
             kind: opts.kind.clone().unwrap_or_else(|| "manual".into()),
             added_at: now_ms(),
             overwrite: overwrite_of.is_some(),
+            video: opts.video,
             ..Default::default()
         };
         let mut st = self.lock();
@@ -339,11 +344,8 @@ impl Manager {
         }
         if let Some(o) = &overwrite_of {
             // "Add the duplicate and overwrite the existing file"
-            if let Some(d) = &o.dest {
-                for f in [d.clone(), format!("{d}.part"), format!("{d}.part.json")] {
-                    let _ = std::fs::remove_file(f);
-                }
-            }
+            o.dest.as_ref().map(std::fs::remove_file);
+            actions::discard_part(o);
             if is_busy(&o.status) {
                 if let Some(c) = st.controllers.get(&o.id) {
                     c.stop(crate::downloader::Stop::Cancelled);

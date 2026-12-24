@@ -377,6 +377,10 @@ impl Manager {
 
 pub(super) fn discard_part(item: &Item) {
     if let Some(d) = &item.dest {
+        if item.video.is_some() {
+            let _ = std::fs::remove_dir_all(crate::video::part_dir(std::path::Path::new(d)));
+            return;
+        }
         let _ = std::fs::remove_file(format!("{d}.part"));
         let _ = std::fs::remove_file(format!("{d}.part.json"));
     }

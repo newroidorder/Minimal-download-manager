@@ -6,7 +6,8 @@ header strong { font-size: 15px; flex: 1; }
 .status .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
 .status.ok .dot { background: var(--ok); }
 .status.bad .dot { background: var(--bad); }
-.status span { flex: 1; }
+.status[hidden] { display: none; }
+.status span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 ul { list-style: none; margin: 0; padding: 0; }
 li { display: flex; align-items: center; gap: 8px; padding: 7px 0; border-top: 1px solid var(--border); }
 li:first-child { border-top: 0; }

@@ -21,6 +21,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Engine tests (on real Windows)
         run: cargo test --workspace
+      - name: Extension tests
+        run: node --test tests/extension-sites.test.mjs
       - name: Install the Tauri CLI
         run: cargo install tauri-cli --version "^2" --locked
       - name: Build the installer
